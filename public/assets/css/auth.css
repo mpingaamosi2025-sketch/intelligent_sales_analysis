@@ -38,12 +38,15 @@ label {
     font-weight: 600;
 }
 
-input {
+input,
+select,
+textarea {
     width: 100%;
     min-height: 42px;
     padding: 8px 10px;
     border: 1px solid #aab6c8;
     border-radius: 6px;
+    font: inherit;
 }
 
 button {
@@ -59,6 +62,8 @@ button {
 
 button:focus-visible,
 input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
 a:focus-visible {
     outline: 3px solid #77a7ff;
     outline-offset: 2px;

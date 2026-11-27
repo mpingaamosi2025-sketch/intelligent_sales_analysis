@@ -7,6 +7,7 @@
         "php": "^8.5",
         "ext-fileinfo": "*",
         "ext-json": "*",
+        "ext-gmp": "*",
         "ext-mbstring": "*",
         "ext-openssl": "*",
         "ext-pdo": "*",

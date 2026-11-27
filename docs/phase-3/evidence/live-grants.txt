@@ -1,0 +1,18 @@
+GRANT USAGE ON *.* TO `sis_app`@`127.0.0.1`
+GRANT SELECT, INSERT ON `sales_intelligence_db`.`audit_logs` TO `sis_app`@`127.0.0.1`
+GRANT SELECT, INSERT, UPDATE ON `sales_intelligence_db`.`business_memberships` TO `sis_app`@`127.0.0.1`
+GRANT SELECT, INSERT, UPDATE ON `sales_intelligence_db`.`businesses` TO `sis_app`@`127.0.0.1`
+GRANT SELECT, INSERT, UPDATE ON `sales_intelligence_db`.`categories` TO `sis_app`@`127.0.0.1`
+GRANT SELECT, INSERT, UPDATE ON `sales_intelligence_db`.`customers` TO `sis_app`@`127.0.0.1`
+GRANT SELECT, INSERT, UPDATE ON `sales_intelligence_db`.`forecast_points` TO `sis_app`@`127.0.0.1`
+GRANT SELECT, INSERT, UPDATE ON `sales_intelligence_db`.`forecasts` TO `sis_app`@`127.0.0.1`
+GRANT SELECT, INSERT, UPDATE ON `sales_intelligence_db`.`membership_permissions` TO `sis_app`@`127.0.0.1`
+GRANT SELECT, INSERT, UPDATE ON `sales_intelligence_db`.`offerings` TO `sis_app`@`127.0.0.1`
+GRANT SELECT ON `sales_intelligence_db`.`permissions` TO `sis_app`@`127.0.0.1`
+GRANT SELECT ON `sales_intelligence_db`.`platform_admin_assignments` TO `sis_app`@`127.0.0.1`
+GRANT SELECT, INSERT, UPDATE ON `sales_intelligence_db`.`recommendations` TO `sis_app`@`127.0.0.1`
+GRANT SELECT ON `sales_intelligence_db`.`role_permissions` TO `sis_app`@`127.0.0.1`
+GRANT SELECT ON `sales_intelligence_db`.`roles` TO `sis_app`@`127.0.0.1`
+GRANT SELECT, INSERT, UPDATE ON `sales_intelligence_db`.`sale_items` TO `sis_app`@`127.0.0.1`
+GRANT SELECT, INSERT, UPDATE ON `sales_intelligence_db`.`sales` TO `sis_app`@`127.0.0.1`
+GRANT SELECT, INSERT, UPDATE ON `sales_intelligence_db`.`users` TO `sis_app`@`127.0.0.1`

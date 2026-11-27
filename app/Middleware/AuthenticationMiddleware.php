@@ -17,7 +17,15 @@ final class AuthenticationMiddleware implements MiddlewareInterface
 
     public function handle(Request $request, callable $next): Response
     {
-        if ($request->path() !== '/dashboard') {
+        $protectedPaths = [
+            '/dashboard',
+            '/catalog',
+            '/customers',
+            '/business/select',
+            '/businesses/new',
+            '/businesses',
+        ];
+        if (!in_array($request->path(), $protectedPaths, true)) {
             return $next($request);
         }
 

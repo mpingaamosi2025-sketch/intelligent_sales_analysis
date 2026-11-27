@@ -1,0 +1,17 @@
+audit_logs
+business_memberships
+businesses
+categories
+customers
+forecast_points
+forecasts
+membership_permissions
+offerings
+permissions
+platform_admin_assignments
+recommendations
+role_permissions
+roles
+sale_items
+sales
+users

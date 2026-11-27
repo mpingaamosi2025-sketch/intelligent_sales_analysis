@@ -27,6 +27,8 @@ The SQL file is a **proposed forward-only additive migration** for the schema re
 | `sale_returns` (new) | Return header linked to an original sale and creator membership. |
 | `sale_return_items` (new) | Partial return quantities and refund values linked to original sale items. |
 | `sale_return_status_history` (new) | Append-only return status transitions, actor, time, and reason. |
+| `sale_correction_cases` (proposed) | Request and, if eventually posted, distinct correction event linked to one original sale; captures the immutable proposal, required reason, requester, current workflow state, and evidence reference. |
+| `sale_correction_status_history` (proposed) | Append-only audit of correction request, decision, and posting transitions, including actor, reason, and UTC time. |
 
 ## Relationship and cardinality summary
 
@@ -39,6 +41,7 @@ The SQL file is a **proposed forward-only additive migration** for the schema re
 - Newly created sales insert an initial `sale_status_history` row in the same transaction as the sale and sale items. Newly created returns insert an initial `sale_return_status_history` row in the same transaction as the return header and return items.
 - A return has one or more item rows. Each item refers both to its return and to an item on that return’s original sale.
 - A return has zero or more status-history events; its initial and subsequent status changes are recorded in `sale_return_status_history` in the same transaction as the status update.
+- A sale can have zero or more correction cases. Each case references exactly one original sale and has one or more status-history events. A posted case is a separate correction event, not a mutation to the sale, its items, its status history, or any return.
 
 ## Multi-business isolation and authorization
 
@@ -63,11 +66,85 @@ The current offering price is for new sales only. A transaction receipt number (
 
 Return item `line_return_amount` is the authoritative refund amount, calculated from the original discounted sale-line value and remaining POSTED quantity/refund pool. `unit_refund_price` is optional descriptive metadata, may be NULL, and if stored may be derived from that historical value for display; it never determines, validates, or replaces `line_return_amount`. Return header totals must equal the sum of their item amounts.
 
+### D-05 controlled sale correction — approved direction, design pending
+
+The Project Owner approved Option A — Controlled Correction. Preserve the original
+sale, sale items, status history, and all posted returns. An exceptional correction
+must be a separately authorized, reasoned, auditable event linked to the original
+sale; it must not overwrite or delete historical financial facts. Ordinary
+cancellation remains denied whenever a POSTED return exists. A correction event is
+distinct from an ordinary sale, return, and cancellation and does not change the
+sale's status by itself.
+
+The proposal adds `sale_correction_cases` and
+`sale_correction_status_history` (described in the ERD and data dictionary; no SQL
+DDL is being changed). A case carries the original sale/business keys, correction
+category, required reason, immutable structured proposed-change payload, requester,
+request time, optional evidence reference, and current workflow state. Its history
+records every request/decision/posting transition with actor membership, reason, and
+UTC time. The case becomes a posted correction event only when its approved proposal
+is actually executed. Case content is immutable after submission; an amendment, if
+ever permitted, would require a separately controlled case.
+
+Conceptual lifecycle: create request → authorize and approve or reject → separately
+authorize and post the approved proposal. Approval is not posting. This is a
+proposed control shape, not an approved transition graph: state names, permitted
+transitions, rejection finality, requester/approver separation, posting authority,
+withdrawal/reversal, duplicate detection, and serialization of concurrent requests
+remain Project Owner decisions. Until resolved and implemented, the system must not
+execute a correction.
+
+The proposal handles non-financial metadata, amount changes, sale-item/quantity
+changes, customer/transaction information, and cases with existing posted returns
+as distinct correction categories. This does not approve any category. The
+exactly-correctable fields, financial delta and discount calculation, returnable
+quantity/value after correction, customer/reference/date reporting effects, and
+permitted interactions with already-posted returns remain unresolved.
+
+Posted corrections are not folded into ordinary `sales.total_payable`,
+`sale_returns.return_total`, D-04 allocations, or the return eligibility pool by
+default. Existing transaction-period reporting remains based on sale date and
+return date; sale-cohort reporting remains based on the original sale cohort and
+posted returns through an as-of time. A distinct correction measure/reporting
+treatment, effective date basis, cohort attribution, and historical snapshot policy
+require explicit owner approval. Do not recalculate past reports or posted return
+amounts silently.
+
+### Proposed correction integrity and indexing
+
+The correction case must have a restrictive composite reference to the original
+`(sale_id, business_id)` and a same-business requester. Status-history rows must
+reference their case and same-business actor. Proposed lookup indexes are
+`(business_id, sale_id, correction_status, requested_at)` for sale/status review,
+`(business_id, requested_by_membership_id, requested_at)` for requester audit,
+and `(business_id, correction_id, changed_at)` for history. A unique case key
+prevents identifier duplication; no unique "one open case per sale" constraint is
+proposed before the owner chooses a conflict policy. Idempotency-key design is also
+pending.
+
+The application must enforce final authorization, required reason, valid
+type-specific payload, state transitions, non-overlapping correction requests,
+immutable evidence, and atomic case/history writes. These are not guaranteed by
+the proposed FKs or indexes. The original sale and immutable return records remain
+the sources of original financial facts.
+
+To prevent duplicate/conflicting submissions without imposing an unapproved
+one-open-case-per-sale rule, the proposed application protocol is to lock the
+original sale before evaluating or posting a correction, inspect in-flight cases
+and their target fields, then reject or defer an exact duplicate/overlap. A
+business-scoped idempotency key may prevent transport retries. The owner must
+decide which overlaps may coexist and whether retries are rejected, queued, or
+superseded; until then ambiguous conflicts fail closed. These checks are
+application-enforced. The sale lock serializes compliant operations but does not
+replace a decided conflict policy or guarantee it against noncompliant writers.
+
 ## Integrity, transactions, currency, and time
 
 - InnoDB foreign keys use `RESTRICT` on delete/update to preserve history; cancellation/deactivation replaces deletion for historical records.
-- Existing monetary columns use `DECIMAL(15,2)` and quantities use `DECIMAL(12,3)`. This stores two fractional monetary digits only. The existing `currency_code` check accepts any uppercase three-character code and does not establish a supported-currency list or its minor-unit precision. Do not treat every three-character code as compatible. The supported currency set and precision policy are unresolved; until decided, the draft's arithmetic is only technically coherent for currencies whose minor unit is 0.01.
-- Convert `DECIMAL` monetary values to minor units by reading and validating canonical decimal strings, never PHP floats. For a currency with approved precision `p`, require exactly representable scale `p`, pad the fractional part to `p` digits, and form an integer minor-unit string; reject excess precision rather than silently round a submitted monetary amount. The current schema's fixed scale is `p=2` and cannot represent zero- or three-decimal currencies without a schema/policy change.
+- D-01 is approved: first-release currency support is TZS only. The existing `DECIMAL(15,2)` monetary storage remains, the only accepted currency code is `TZS`, and values with more than two decimal places are rejected. No rounding or automatic currency conversion is permitted. Other currencies require a separately approved schema and policy change.
+- D-03 configuration values are append-only versioned by `business_return_configuration_versions`. Every `sale_returns` row references the configuration version applicable at creation, so later configuration changes cannot alter pending returns.
+- The `sale_returns.return_status` column has no SQL default. The application must explicitly set `PENDING_APPROVAL` or `POSTED`; omission or zero/exception approval bypasses are rejected.
+- Convert TZS `DECIMAL` monetary values to minor units by reading canonical decimal strings, never PHP floats. Require at most two fractional digits, pad the fractional part to two digits, and form an integer minor-unit string. Reject excess precision rather than silently round.
 - Quantities use the existing exact scale of thousandths. Calculations require arbitrary-precision integer arithmetic (GMP), exact integer-string arithmetic with BCMath, or a proven overflow-safe bounded algorithm. Define maximum values and execute boundary tests before implementation; ordinary PHP signed 64-bit multiplication is not safe for unrestricted schema ranges.
 - Timestamps are designed as UTC `DATETIME`; every PDO/database connection must establish a UTC MySQL session before transaction work and serialize inputs in UTC. Business timezone is only for display and local reporting-period boundaries. Source inspection of `App\Support\Database::connection()` found no explicit UTC-session setup; no source changes are part of this design task.
 - Enforcement categories are distinct:
@@ -77,7 +154,7 @@ Return item `line_return_amount` is the authoritative refund amount, calculated 
   - **Connection-enforced:** UTC MySQL session configuration.
 - Proposed DDL does not independently guarantee append-only history, immutable snapshot values, or a UTC session. These require effective runtime privileges, application policy, and connection configuration.
 - Sale creation, its initial status event, sale items, ownership assignment/history, return creation/items/initial status history, and later status/history changes are atomic transactions.
-- Ordinary sale cancellation is blocked when any POSTED return exists. Exceptional cancellation after a posted return is not supported by the current draft; default behavior is deny. Any future exception requires separately approved correction records, authorization, history, and reporting semantics. No historical sale, return, or item is deleted or silently rewritten.
+- Ordinary sale cancellation is blocked when any POSTED return exists. D-05 approves the controlled-correction policy direction but not a cancellation exception or any specific correction type. Any correction execution remains unavailable until the outstanding decisions and implementation controls are approved. No historical sale, return, item, or status-history row is deleted or silently rewritten.
 - The database and applications use a mixed lock protocol: compatible shared locks for stable authorization reads, exclusive locks for auth writers and financial rows that are mutated or serialize a sale's return pool. No transaction upgrades a shared authorization lock to exclusive.
 
 ### Lock order and concurrency matrix
@@ -89,6 +166,7 @@ Locking reads use `SELECT ... FOR SHARE` (S) for dependencies being verified and
 | Return creation | Business S; authenticated user S; relevant memberships S by ascending `membership_id`; roles S by ascending `role_id`; permissions S by ascending `permission_id`; applicable current ownership row S; current-read existing permission relationship rows S in sorted key order; resolve/revalidate authorization; original sale X; sale items S by ascending `sale_item_id`; existing posted return headers/items S in ascending identifiers for current aggregation; insert return/header items/history. | Shared authorization locks are compatible across independent requests. The sale X lock serializes return creation, return cancellation, and sale cancellation for this original sale. An over-limit contender waits, then recomputes from the committed POSTED pool and rejects if ineligible. |
 | Return cancellation | Same authorization S locks and revalidation; original sale X; sale items S ascending; target return X last; verify it is POSTED, change only its header status, and append history. Do not first S-lock the target return as part of an aggregate. | Serializes with creation and sale cancellation on the original sale; only the target header status changes. Historical return items and amounts remain unchanged. |
 | Ordinary sale cancellation | Same authorization S locks and revalidation; original sale X; sale items S ascending; posted return headers/items S for current aggregation; update sale status and append status history only if no POSTED return exists. | Serializes with return operations. If a posted return exists, reject and roll back. |
+| Correction request, decision, or posting (proposed) | Same authorization S locks and revalidation; original sale X; inspect in-flight correction cases with current reads in ascending `correction_id`; for an existing case, acquire its X lock only after the sale lock; insert/update the case projection and append correction status history atomically. | Serializes compliant correction requests/postings for one sale and supports conflict checks. Final role policy, state transitions, allowed overlaps, and case status rules remain unresolved; this is an application protocol, not a SQL guarantee. |
 | Sale creation | Authorization S locks and revalidation; insert sale, ordered sale items, and initial status-history event in one transaction. | No pre-existing sale row to lock. Unique business/reference key resolves reference races. |
 | Ownership transfer | Business X; actor/old-owner/new-owner users S in ascending `user_id`; relevant memberships S in ascending `membership_id`; relevant roles S in ascending `role_id`; relevant permissions S in ascending `permission_id`; current ownership row X; update current owner and append history atomically. | Business X conflicts with every financial operation's business S lock, preventing stale owner authorization. Membership/user/role S locks stabilize the eligibility checks against suspension or role changes. |
 | Membership-permission INSERT/UPDATE/DELETE | Business S; membership's user S; membership X; relevant permission X; existing relationship row X if present; perform change. | X locks on stable membership and permission parents synchronize existing and missing override rows with financial authorization S locks. |
@@ -104,15 +182,38 @@ Shared authorization locks are compatible with one another, so independent sales
 
 Missing `membership_permissions` or `role_permissions` rows are synchronized by stable parent locks, not by trying to lock a nonexistent child. Every application writer, administrative writer, and job that changes authorization must follow the same parent protocol; MySQL does not automatically impose this application-level protocol. If any writer bypasses it, the stale-authorization guarantee fails. Locking behavior and throughput remain unimplemented and require concurrent tests.
 
-### Discounts and sale totals
+### Discounts and sale totals — D-04 proportional/largest-remainder policy approved
 
-`discount_amount` is a sale-level discount. `allocated_discount` is its per-line allocation; the current schema has no separate line-level discount input. The recommended deterministic algorithm is proportional largest-remainder allocation using each stored `line_subtotal` in integer minor units. For line `i`, compute `base_i = floor(discount_minor × line_subtotal_i / subtotal_minor)` and `remainder_i = (discount_minor × line_subtotal_i) mod subtotal_minor`. Allocate the remaining `discount_minor - SUM(base_i)` units one each to the largest remainders; break ties by accepted sale-line input ordinal, and insert sale items in that same order. This guarantees allocated discounts sum exactly to the header discount; each line total is line subtotal minus its allocation, and line totals sum to `total_payable`.
+`discount_amount` is a sale-level discount. `allocated_discount` is its per-line
+allocation; the schema has no separate line-level discount input. The Project Owner's
+approval of proportional allocation from each eligible item's original `line_subtotal`,
+using integer TZS cents, remains in force. Let `D` be the discount,
+`S = SUM(L_i) > 0` the original sale subtotal, and `L_i` each eligible line subtotal;
+the exact share is `D × L_i / S`.
 
-For Product A TZS 10,000, Product B TZS 20,000, subtotal TZS 30,000, and a TZS 3,000 sale discount, allocations are TZS 1,000 and TZS 2,000, yielding line totals TZS 9,000 and TZS 18,000. No independent line-level discount may be combined with this rule. The proportional rule and tie-break require business approval; the current SQL stores the allocation but does not enforce how it is calculated. Historical amounts are never recomputed from catalog prices.
+The Project Owner has also approved largest-remainder rounding. Set
+`q_i = floor(D × L_i / S)`, `r_i = (D × L_i) mod S`, and
+`K = D - SUM(q_i)`; add one cent to the `K` largest remainders, breaking ties by
+ascending `sale_item_id`. This replaces independent per-item half-up rounding and
+assignment of the full signed residual to the final item. The previous procedure
+failed the bounds for four 1-cent items and a 2-cent discount (`[1,1,1,-1]`);
+largest remainder produces `[1,1,0,0]` in ascending ID order.
+
+The sale-writing application transaction must verify
+`SUM(line_subtotal) = sales.subtotal`,
+`SUM(allocated_discount) = sales.discount_amount`, and
+`SUM(line_total) = sales.total_payable`; each line total is
+`line_subtotal - allocated_discount`. The database does not enforce proportional
+calculation or cross-row reconciliation. The checked-in baseline already contains
+`sales.discount_amount`, `sale_items.line_subtotal`, `sale_items.allocated_discount`,
+and `sale_items.line_total`; no additional D-04 persistence column is needed. Partial
+returns use the original recorded discounted `line_total`, never current catalog data.
+Integer-cent multiplication at the DECIMAL(15,2) maximum can exceed signed 64-bit
+range; use arbitrary-precision or proven overflow-safe arithmetic.
 
 ### Reporting perspectives and formulas
 
-All ordinary reports include only ACTIVE sales and POSTED returns whose original sale is ACTIVE. CANCELLED returns contribute neither money nor returned quantity. A cancelled sale and all returns linked to it are excluded from ordinary net-sales calculations; historical rows remain available for audit. Convert UTC timestamps to the business timezone only when assigning local date/period boundaries.
+All ordinary reports include only ACTIVE sales and POSTED returns whose original sale is ACTIVE. PENDING_APPROVAL, REJECTED, and CANCELLED returns contribute neither money nor returned quantity. A cancelled sale and all returns linked to it are excluded from ordinary net-sales calculations; historical rows remain available for audit. Rejected returns consume no original-sale quantity or refund pool and are never treated as posted-return activity. Convert UTC timestamps to the business timezone only when assigning local date/period boundaries.
 
 | Measure | Transaction-period perspective | Sale-cohort perspective |
 |---|---|---|
@@ -133,6 +234,8 @@ Retain existing business-scoped unique keys and indexes. The existing schema alr
 
 Return eligibility queries filter `sale_returns.business_id`, `original_sale_id`, and `return_status = 'POSTED'`, then join and aggregate `sale_return_items`. The draft includes `(business_id, original_sale_id, return_status)` for this repeated lookup, `(business_id, original_sale_id, return_date)` for date/cohort reporting, `(business_id, return_status, return_date)` for return-period reporting, and `(sale_item_id, original_sale_id, business_id)` for source-item aggregation. The eligibility index is justified by the expected equality predicates but remains untested; confirm with disposable-schema `EXPLAIN` and representative cardinalities before migration approval.
 
+Correction audit queries need the proposed case and history indexes documented above. Their selectivity and the final duplicate/conflict strategy require validation after business decisions; no index or constraint is claimed to guarantee application authorization or conflict semantics.
+
 Ownership and return status-history queries use `(business_id, assigned_at)` and `(business_id, return_id, changed_at)` respectively. Actor indexes support business-scoped audit review.
 
 ## Deployment and grants
@@ -152,7 +255,7 @@ Future runtime privilege recommendation, pending separate approval:
 - Proposed tables currently have no verified direct runtime grants. Absence of a direct table grant is not proof of no effective access; all global, schema, table, column, and role grants must be evaluated.
 - Reconcile existing table-level UPDATE with column-level restrictions by removing/replacing the broad grant before relying on column grants. No runtime account should have DELETE, TRUNCATE, or DDL privileges. Existing authentication privileges remain unchanged absent a separate approval.
 
-Returns do not store a separate currency; their values inherit the original sale currency. The current `DECIMAL(15,2)` columns only support a confirmed two-decimal currency set. The currency whitelist and minor-unit precision are unresolved and must be decided before application use.
+Returns do not store a separate currency; their values inherit the original sale currency. D-01 approves TZS only for the first release, and `DECIMAL(15,2)` must reject unsupported currency codes and excess fractional precision.
 
 ## Review status and unresolved controls
 
@@ -160,8 +263,8 @@ The design status must be distinguished by control type:
 
 - **Schema/database integrity controls:** composite foreign keys, `RESTRICT` actions, unique indexes, and row checks are represented in the proposed DDL, but not execution-tested.
 - **Application authorization controls:** active user/business/membership checks, required-role checks, effective-permission resolution, explicit `DENY` precedence, and revalidation under locks require implementation and executable authorization tests.
-- **Application return controls:** remaining quantity/refund pools, exact expected-refund comparison, half-up rounding, overflow-safe arithmetic, pending zero-value policy/approval, return-header/item reconciliation, and final-tail allocation require implementation and boundary tests.
-- **Discount/reporting controls:** proportional largest-remainder sale discount allocation and both reporting perspectives are design requirements; discount tie policy and return-adjusted margin treatment remain pending decisions.
+- **Application return controls:** remaining quantity/refund pools, exact expected-refund comparison, half-up rounding, overflow-safe arithmetic, D-02 zero-value handling, D-03 pending approval and audit, return-header/item reconciliation, and final-tail allocation require implementation and boundary tests.
+- **Discount/reporting controls:** D-04 proportional largest-remainder allocation from original line subtotals is approved; application implementation and reconciliation tests remain pending. Both reporting perspectives remain designed, while return-adjusted margin treatment remains unresolved.
 - **Concurrency controls:** the mixed `FOR SHARE`/`FOR UPDATE` protocol, deterministic identifier sorting, deadlock handling, and stale-authorization prevention require executable concurrency tests.
 - **Runtime privileges:** the final table and column grants remain pending human and database approval. No migration or runtime grant is assumed.
 - **Deployment controls:** disposable-schema execution, migration rollback review, privilege deployment, and final independent verification remain pending.

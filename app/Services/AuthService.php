@@ -73,6 +73,7 @@ final class AuthService
 
     public function logout(): void
     {
+        $this->sessions->clearSelectedBusiness();
         $this->sessions->clear();
     }
 

@@ -34,9 +34,21 @@
 3. `customer_id` is optional. A sale without customer identity is valid; a supplied customer must belong to the sale’s business.
 4. Sale currency is fixed at creation and uses the business currency. Amounts use exact decimal values.
    A return has no separate currency; it inherits and must match `sales.currency_code` for the original sale. The transaction rejects a return if the original sale currency is missing or cannot be matched.
-5. Sale items use price/name/cost snapshots, not current catalog data. Quantity and amounts must be positive; discount cannot exceed subtotal. Header subtotal/discount/total must reconcile to line values within the same transaction. The header discount is allocated proportionally by stored line subtotal using integer minor units and largest remainders; residual minor units go to descending fractional remainders, with accepted sale-line input ordinal as deterministic tie-break. Items are inserted in that same order. No independent line-level discount is defined.
+5. Sale items use price/name/cost snapshots, not current catalog data. Quantity and amounts must be positive; the sale-level discount cannot exceed the original subtotal. Header subtotal/discount/total must reconcile to line values within the same transaction. The Project Owner approved D-04 proportional allocation by original `line_subtotal`, using integer TZS cents, and approved largest-remainder rounding. For item `i`, compute `q_i = floor(D × L_i / S)` and `r_i = (D × L_i) mod S`; let `K = D - SUM(q_i)` and add one cent to the `K` items with largest remainders, breaking ties by ascending `sale_item_id`. This replaces independent per-item half-up rounding and assigning the full signed residual to the final item, which yielded `[1,1,1,-1]` for four 1-cent lines and a 2-cent discount. No independent line-level discount is defined.
    The checked-in baseline and prior review notes indicate positive line and header totals, so a 100% discount or zero-total sale is not represented by this design. Refresh target-live evidence before migration approval.
 6. Sale creation and initial status-history insertion are atomic. Do not commit a partially populated sale. `sum(line_subtotal) = subtotal`, `sum(allocated_discount) = discount_amount`, and `sum(line_total) = total_payable`.
+
+For D-04:
+- All monetary operands and results use integer TZS cents; do not use binary floating point or overflow-prone native multiplication. Eligible items are those included in the original sale subtotal, and `S = SUM(L_i)` must be positive.
+- `sales.discount_amount <= sales.subtotal`.
+- Every final `sale_items.allocated_discount` is nonnegative and no greater than that item's original `line_subtotal`.
+- Total allocated discount must equal the sale-level discount exactly, and the calculation must be deterministic and reproducible.
+- Use the approved largest-remainder rule: calculate floors, then assign the remaining cents by descending exact remainder and ascending `sale_item_id` for ties. Do not use the superseded independent-half-up/final-item-only residual procedure.
+- The largest-remainder calculation must produce nonnegative allocations no greater than original line subtotals and must reconcile exactly to the sale-level discount. Reject any calculation that fails an invariant.
+- Before commit, require exact reconciliation: `SUM(line_subtotal) = subtotal`, `SUM(allocated_discount) = discount_amount`, and `SUM(line_total) = total_payable`.
+- Partial returns use the original sale-item financial snapshot, especially its recorded discounted `sale_items.line_total`. Do not recalculate/reallocate historical discounts using current prices or catalog information.
+- Existing row-level SQL CHECK constraints enforce the header discount bound, item allocation bounds, and `line_total = line_subtotal - allocated_discount`. SQL does not enforce proportional allocation or cross-row aggregate reconciliation; these are application-enforced transactional rules.
+- With the current `DECIMAL(15,2)` maximum, valid multiplication can exceed signed 64-bit range; exact arbitrary-precision or proven overflow-safe arithmetic is required.
 
 ## Sale cancellation and status auditing
 
@@ -45,14 +57,14 @@
 3. The application must not hard-delete sales, sale items, or history. Database FKs use `RESTRICT`.
 4. Ordinary sales and gross revenue calculations include only `ACTIVE` sales. Cancelled sale amounts are excluded from active-sales/revenue summaries and routine performance analyses.
 5. A return cannot change or reactivate the original sale. No return may be posted against a cancelled sale.
-6. Ordinary sale cancellation is prohibited while any `POSTED` return exists for the original sale. Exceptional correction after a posted return is not supported by the current draft and is denied by default until separately approved and designed. Any future exception must retain every sale/return/item/history row and add a linked, append-only correction record with actor, UTC time, reason, and defined reporting treatment; no silent rewrite or deletion is permitted.
+6. Ordinary sale cancellation is prohibited while any `POSTED` return exists for the original sale. The Project Owner approved D-05 Option A — Controlled Correction: preserve all original sale/return/item/history facts and, only after the remaining D-05 decisions and implementation controls are approved, record exceptional corrections as separate, reasoned, authorized, auditable events linked to the original sale. This direction does not authorize cancellation or any particular correction scenario.
 
 ## Return recording
 
 1. A return is an independent transaction linked to exactly one original sale. Each return item references an item on that sale; composite keys enforce business and original-sale consistency.
 2. The original sale must be `ACTIVE` at return posting time. The check is performed while holding a transaction/lock that prevents a concurrent cancellation or over-return.
 3. Return quantities are positive and may be partial. For each original sale item, cumulative quantity across all `POSTED` returns cannot exceed sold quantity.
-4. Refund amounts are stored per return item and must not cumulatively exceed the eligible remaining amount of the original sale item (`line_total`, which already reflects allocated discount). The application calculates the expected refund amount and that result is authoritative. A submitted amount that differs is rejected; clients cannot override calculated financial values. `line_return_amount` is calculated in integer minor units. Manual adjustments require a separately approved and audited policy, currently out of scope. The application validates original-line amount, cumulative posted quantity, and cumulative posted refund value in the same locked transaction.
+4. Refund amounts are stored per return item and must not cumulatively exceed the eligible remaining amount of the original sale item's recorded `line_total`, which already reflects the D-04 allocated discount. Partial-return calculations use this immutable original sale-item financial snapshot, not current prices, costs, or catalog information, and do not recalculate the historical discount. The application calculates the expected refund amount and that result is authoritative. A submitted amount that differs is rejected; clients cannot override calculated financial values. `line_return_amount` is calculated in integer minor units. Manual adjustments require a separately approved and audited policy, currently out of scope. The application validates original-line amount, cumulative posted quantity, and cumulative posted refund value in the same locked transaction.
    These limits are recalculated from the remaining POSTED pool after every return cancellation.
    Remaining eligible quantity = original sold quantity - previously posted returned quantities.
    Remaining eligible refund amount = original sale item line total - previously posted return line amounts.
@@ -67,7 +79,7 @@
    - If requested quantity equals the remaining quantity, allocate exactly `remaining_refund_minor_units`. This is mandatory for the final return and consumes any residual minor units exactly.
    - Otherwise calculate the exact quotient and remainder of `(remaining_refund_minor_units * requested_quantity_thousandths) / remaining_quantity_thousandths`; round half-up by adding one minor unit exactly when twice the remainder is at least the denominator.
    - The application-calculated amount is authoritative; reject any client-submitted amount that differs.
-   - Until a zero-value policy is approved, the draft fails closed and rejects zero-valued return lines and headers. This temporary technical safeguard is not approval of Policy A and can strand quantity.
+   - D-02 Policy C is approved: zero-valued return lines and zero-total return headers are permitted while the physical quantity remains strictly positive.
    - This result depends only on the currently POSTED pool, so cancelling a historical return makes its quantity and cents available again without rewriting prior return records.
    - If populated, derive `unit_refund_price` only as optional descriptive metadata from the historical discounted line value; store at twelve decimal places when stable representation is available.
    - `line_return_amount` remains the only authoritative monetary return amount.
@@ -91,10 +103,8 @@ Numerical tests:
      `round_half_up(1 × 1000 / 2000) = 1 cent`.
    - The result is positive.
    - A later 1000-thousandths request has no remaining cents and therefore has a
-     mathematical allocation of zero. It cannot be posted under the current
-     draft's positive-only SQL checks. This demonstrates the stranded-quantity
-     case; resolving it requires the pending zero-value/approval decision and a
-     matching schema/workflow change.
+     mathematical allocation of zero. It may be posted under approved Policy C
+     only with the required D-03 approval.
 
 2. Ordinary 100.00 line with 10.000 sold:
    - Remaining 10000/cents10000, request3000: `round_half_up(10000*3000/10000)=3000 cents`, refund30.00.
@@ -121,18 +131,50 @@ Zero-cent example:
 - Requested quantity: 0.500.
 - Half-up allocation gives `round_half_up(1 × 500 / 2000) = 0` minor units.
 - This is an allocation example only, not a currently postable return. The
-  proposed DDL requires `line_return_amount > 0` and `return_total > 0` as a
-  temporary fail-closed safeguard.
+  proposed DDL requires `line_return_amount >= 0` and `return_total >= 0`,
+  while return quantity remains strictly positive.
 
-The zero-value decision is pending. Alternatives:
+D-02 Policy C is approved. Zero-cent lines and zero-total headers may preserve
+quantity-only physical returns.
 
-- A — reject zero-cent lines and zero-total headers. This fails closed but may strand eligible quantity after the refundable pool is exhausted.
-- B — allow zero-cent lines only inside positive-total headers. This can still strand a final single-line quantity-only return.
-- C — allow zero-cent lines and zero-total headers. This preserves quantity-return paths but may record a POSTED transaction with no monetary refund.
+D-03 requires approval for each zero-value or other exceptional return. Ordinary
+positive-value returns may be posted by authorized staff without separate approval.
+The Business Owner may approve. A Manager may approve only with explicit effective
+approval permission. Sales Staff cannot approve. The creator and approver must differ,
+even if both are Owner or Manager. Approval and posting must use an approved atomic
+workflow with pending-state and append-only approval audit evidence.
 
-The business must also decide whether approval is required for zero-value returns only or for all returns; who may approve (OWNER only or OWNER and an explicitly permissioned MANAGER); whether the creator may self-approve; whether a return may be posted before approval; and whether approval/posting occur atomically or separately. If approval is required, the approved/rejected decision, approver membership, UTC timestamp, and reason must be auditable. A separate approval step requires a pending state and approval record; current statuses `POSTED` and `CANCELLED` cannot represent it. No role is presumed to have approval authority.
+Each return must reference the exact
+`business_return_configuration_versions` row applicable when the return was created.
+Configuration changes append a new version and never rewrite or backfill existing
+return snapshots. The return is evaluated against that snapshot throughout its pending
+and approval lifecycle.
 
-No option is approved. The draft's amount checks are changed to `> 0` as a fail-closed temporary safeguard, not as approval of Policy A. The existing `>= 0` checks did not enforce approval and would have silently permitted unapproved zero-value postings. Any approved alternative requires corresponding SQL, workflow, and reporting updates before deployment.
+`sale_returns.return_status` has no SQL default. Creation logic must explicitly set
+`POSTED` for an ordinary positive-value return or `PENDING_APPROVAL` for an
+approval-required return. A missing or contradictory status is invalid.
+
+Approval history is unique per return in the proposed DDL, preventing duplicate or
+conflicting approval decisions for the same business-scoped return. The one-row
+constraint is a duplicate/conflict safeguard, not approval of resubmission or reversal
+behavior. Those behaviors remain pending project-owner approval.
+
+An approval record is linked to the exact
+`sale_return_status_history` transition produced by the decision. It records the
+approver membership, `APPROVED` or `REJECTED` decision, reason, and UTC decision time.
+
+Approval rejection is distinct from return cancellation:
+- Rejection means an approval-required return was not approved and is not posted.
+- Cancellation means an already posted or otherwise active return is cancelled and
+  the posted return facts stop consuming eligibility.
+- Rejection does not cancel a sale or restore posted return eligibility.
+- Cancellation does not rewrite the cancelled return or its approval history.
+- Rejected returns never consume quantity or monetary eligibility and never contribute
+  to ordinary posted-return reporting.
+- `REJECTED -> PENDING_APPROVAL`, `REJECTED -> POSTED`, and every other outward
+  transition from `REJECTED` are prohibited. A rejected return remains permanently
+  `REJECTED` and cannot be resubmitted or reversed. A replacement requires a new
+  transaction and separately approved future policy.
 5. Several returns may reference one sale and one sale item. Each return uses a unique business-scoped `return_reference`; an item can appear at most once per return.
 6. The return reason and date are recorded. Header `return_total` equals the sum of its `line_return_amount` values; the service writes/validates them atomically.
 7. A `CANCELLED` return remains stored but does not reduce net sales or consume return eligibility. Only `POSTED` returns are included in those calculations.
@@ -165,7 +207,7 @@ Sale cancellation:
 2. Acquire an exclusive `SELECT ... FOR UPDATE` lock on the original sale, then shared-lock relevant sale items ascending by `sale_item_id`.
 3. Read current POSTED return headers/items and aggregate while the sale X lock is held.
 4. Reject ordinary cancellation when any POSTED return exists.
-5. Exceptional correction after a POSTED return is denied by default. It remains unresolved and unsupported until a separate authorized, auditable correction workflow and reporting treatment are approved.
+5. Ordinary cancellation remains prohibited while any POSTED return exists. D-05 approves a separate controlled-correction direction; no correction may be executed until its scope, authorization, lifecycle, financial behavior, and reporting are approved and implemented.
 6. Otherwise update `sales.sale_status`, insert `sale_status_history`, and commit atomically.
 
 Competing return creation, return cancellation, and sale cancellation serialize against the original sale and the same ascending sale-item set. Lock acquisition may deadlock; after rollback, retry only MySQL error `1213` (deadlock) or `1205` (lock wait timeout), for at most three total attempts. Backoff is optional and must be short and bounded. Authorization, tenant, status, inactive-account, missing-permission, validation, monetary, foreign-key, and CHECK failures must never be retried. Any attempt that fails the lock protocol or exceeds three attempts must return a failure and leave the transaction rolled back.
@@ -190,7 +232,83 @@ Measures:
 
 Example: a sale on 28 January with a posted return on 5 February is recognized as a January sale and February return in transaction-period reporting, but both sale and return are attributed to the January cohort in sale-cohort reporting. Both dates and the original-sale/item links are retained to support both views without rewriting transactions.
 
-All currency measures must be grouped by currency. `DECIMAL(15,2)` stores two fractional digits, but the schema's three-character currency check does not define supported currencies or scale. Supported codes and minor-unit precision are unresolved. Convert DECIMAL strings to integer minor units using an approved currency scale; reject excess scale and never use binary floating point. PHP calculations use GMP, exact BCMath integer strings, or a proven overflow-safe bounded method with explicit limits and boundary tests. Timestamps are UTC; convert to business timezone only for local display/reporting boundaries. Analytics implementation is out of scope.
+## D-05 controlled sale correction
+
+The Project Owner approved Option A — Controlled Correction. Retain the original
+sale, sale items, sale-status history, and every posted return and return item.
+Never silently overwrite/delete historical financial facts. Record an exceptional
+correction as a separate auditable event linked to its original sale, with explicit
+authorization and a documented reason. A correction is not a sale, return, or
+cancellation; posting it does not itself change `sales.sale_status`.
+
+Potential request categories, each still requiring scope approval:
+
+1. **Non-financial metadata** such as notes or reference/date fields. Decide which
+   fields are eligible and whether reports use the original or corrected effective
+   value.
+2. **Financial amount** such as price, discount, or total. Preserve original
+   amounts and D-04 allocations; decide whether the correction is an additive
+   adjustment, its calculation/rounding, and whether it affects returnable value.
+3. **Sale item or quantity.** Preserve original sale-item snapshots; decide
+   whether quantity/item changes are permitted and how they affect returnable
+   quantity when returns already exist.
+4. **Customer or transaction details.** Preserve original customer/transaction
+   facts; validate any replacement customer within the same business. Decide
+   treatment of references, dates, and their uniqueness/reporting effects.
+5. **Sale with POSTED returns.** Never change the return records or retroactively
+   recalculate their amounts. Decide whether a correction may target returned
+   items and how any corrected amount/quantity affects the still-remaining pools.
+
+Proposed lifecycle: create a correction request with a required reason and
+structured immutable proposed values; authorize and explicitly approve or reject;
+on approval, separately authorize and post the exact approved proposal; append a
+status-history event for every step. Approval is not posting. Candidate states are
+illustrative, not final. Allowed transitions, rejection finality, request
+withdrawal, post-approval amendment, reversal, self-approval, posting actor, and
+duplicate/conflict handling are separate unresolved Project Owner decisions.
+
+Proposed authorization baseline (not approved): a requester is an active
+same-business membership with an effective correction-request permission; the
+approver is the current Business Owner, or an active Manager with an explicit
+effective approval permission; and posting requires a separate explicit
+permission and fresh authorization. Validate the Owner through
+`business_ownerships`, not the membership's `OWNER` role alone, and apply the
+existing deny-first user/business/membership/permission checks. Recommend that
+the requester not approve their own request; whether the approver must differ
+from the poster is a separate decision. Role assignments, self-approval rules,
+and posting separation require Project Owner approval.
+
+The proposed `sale_correction_cases` and `sale_correction_status_history` tables
+are additive documentation structures. The case links `(sale_id,business_id)`,
+requester, reason, evidence reference, and immutable proposal; the history links
+each action to a same-business actor, reason, and UTC timestamp. Composite
+foreign keys/indexes support tenant-safe traceability and audit queries. SQL
+constraints do not guarantee authorization, valid transitions, immutability,
+payload validity, or application-level duplicate prevention.
+
+Serialize request/post conflict checks by locking the original sale, then inspect
+in-flight correction cases before accepting a request or posting. A business-scoped
+idempotency key is a candidate for transport-retry deduplication. Until the owner
+decides whether multiple non-overlapping requests may coexist and how conflicts
+are resolved, fail closed on ambiguous duplicates/overlaps. The lock/check is an
+application protocol, not a SQL uniqueness guarantee.
+
+Do not include correction events in ordinary sales/returns totals or return
+eligibility by default. Keep existing transaction-period and sale-cohort formulas
+based on original sale snapshots and POSTED returns. Whether correction amounts
+are recognized by posting date or another date, attributed to the original sale
+cohort, exposed as a separate measure, or included in adjusted totals is pending.
+Historical financial snapshots and previously posted returns are never silently
+recalculated.
+
+Until every material D-05 decision is approved and the workflow is implemented,
+deny correction posting. This fail-closed behavior does not alter approved D-02
+zero-value returns, D-03 conditional approval/terminal REJECTED behavior, D-04
+largest-remainder allocations, or the existing sale/return status-history rules.
+D-03's exceptional-return approval categories do not authorize a sale correction;
+the sale-correction approval lifecycle remains separate and unresolved.
+
+D-01 approves TZS as the only supported currency. Convert TZS `DECIMAL(15,2)` values to integer minor units using exact two-decimal validation; reject unsupported currencies and excess scale, and never use binary floating point or automatic rounding. PHP calculations use GMP, exact BCMath integer strings, or a proven overflow-safe bounded method with explicit limits and boundary tests. Timestamps are UTC; convert to business timezone only for local display/reporting boundaries. Analytics implementation is out of scope.
 
 ## Data lifecycle and audit
 

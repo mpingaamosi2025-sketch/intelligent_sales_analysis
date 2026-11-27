@@ -93,6 +93,27 @@ final class SessionManager
         return $auth;
     }
 
+    public function selectedBusinessId(): ?int
+    {
+        $businessId = $this->get('active_business_id');
+        return is_int($businessId) && $businessId > 0 ? $businessId : null;
+    }
+
+    public function selectBusiness(int $businessId): void
+    {
+        if ($businessId <= 0) {
+            throw new \InvalidArgumentException(
+                'Business ID must be a positive integer.'
+            );
+        }
+        $this->put('active_business_id', $businessId);
+    }
+
+    public function clearSelectedBusiness(): void
+    {
+        $this->forget('active_business_id');
+    }
+
     public function isAuthenticated(): bool
     {
         return $this->authenticatedUser() !== null;

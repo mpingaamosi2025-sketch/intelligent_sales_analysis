@@ -147,7 +147,7 @@ This dictionary covers every column in the domain and authorization entities sho
 | `sale_date` | `DATETIME` | No / current timestamp | — | Business transaction time, stored in UTC. |
 | `currency_code` | `CHAR(3)` | No / none | — | Currency used for immutable transaction amounts. |
 | `subtotal` | `DECIMAL(15,2)` | No / none | — | Sum of line subtotals before discount. |
-| `discount_amount` | `DECIMAL(15,2)` | No / `0.00` | — | Transaction discount; constrained not to exceed subtotal. |
+| `discount_amount` | `DECIMAL(15,2)` | No / `0.00` | — | Approved D-04 sale-level discount in TZS; baseline row CHECK requires `0 <= discount_amount <= subtotal`. Exact reconciliation to item allocations is an application-enforced cross-row invariant, not a SQL CHECK. |
 | `total_payable` | `DECIMAL(15,2)` | No / none | — | Sale total after discount; stored transaction amount. |
 | `sale_status` | `ENUM('ACTIVE','CANCELLED')` | No / `ACTIVE` | — | Reporting state; cancelled rows are retained and excluded from active-sale calculations. |
 | `notes` | `TEXT` | Yes / `NULL` | — | Optional sale notes. |
@@ -167,10 +167,32 @@ This dictionary covers every column in the domain and authorization entities sho
 | `quantity` | `DECIMAL(12,3)` | No / none | — | Sold quantity; must be positive. |
 | `unit_price` | `DECIMAL(15,2)` | No / none | — | Actual unit selling price at transaction time. |
 | `unit_cost` | `DECIMAL(15,2)` | Yes / `NULL` | — | Optional cost snapshot at transaction time. |
-| `line_subtotal` | `DECIMAL(15,2)` | No / none | — | Quantity times selling price before allocated discount. |
-| `allocated_discount` | `DECIMAL(15,2)` | No / `0.00` | — | Portion of sale discount allocated to this line. |
-| `line_total` | `DECIMAL(15,2)` | No / none | — | Line amount after allocated discount. |
+| `line_subtotal` | `DECIMAL(15,2)` | No / none | — | Original quantity times selling price before sale-level discount allocation. |
+| `allocated_discount` | `DECIMAL(15,2)` | No / `0.00` | — | Persisted D-04 largest-remainder per-item share in integer TZS cents. The baseline row CHECK enforces `0 <= allocated_discount <= line_subtotal`; proportionality and total-to-header reconciliation are application-enforced. |
+| `line_total` | `DECIMAL(15,2)` | No / none | — | Original discounted item amount, `line_subtotal - allocated_discount`; the baseline row CHECK enforces this row equation and positivity. This immutable sale-time value is the financial basis for partial returns; never recompute the historical discount from current catalog values. |
 | `created_at` | `DATETIME` | No / current timestamp | — | Line creation time. |
+
+### D-04 persistence and approved largest-remainder calculation
+
+The eligible items are those included in the original sale subtotal, and
+`S = SUM(L_i)` must be positive. Existing header and item columns are sufficient to
+persist D-04: `sales.discount_amount`, `sales.subtotal`, `sales.total_payable`, and
+`sale_items.line_subtotal`, `sale_items.allocated_discount`, `sale_items.line_total`.
+No additional sale-item column is required.
+
+The Project Owner approved largest remainder for the proportional integer-cent policy.
+For each eligible item, calculate `q_i = floor(D × L_i / S)` and
+`r_i = (D × L_i) mod S`, then `K = D - SUM(q_i)`. Add one cent to the `K` items
+with the largest remainders, breaking ties by ascending `sale_item_id`; all other
+items receive `q_i`. This supersedes the earlier independent-half-up/final-item-only
+residual procedure, which can violate the item bounds.
+
+Convert monetary inputs to integer TZS cents with exact scale validation and use
+arbitrary-precision or proven overflow-safe multiplication; valid DECIMAL(15,2)
+products can exceed signed 64-bit range. Header/item sums and proportional arithmetic
+are application-enforced; SQL row checks do not enforce cross-row aggregate equality.
+Partial-return calculations use the stored discounted `sale_items.line_total`
+snapshot, not current prices or catalog information.
 
 ## `sale_status_history` — proposed
 
@@ -195,9 +217,10 @@ This dictionary covers every column in the domain and authorization entities sho
 | `created_by_membership_id` | `BIGINT UNSIGNED` | No / none | Composite FK → membership in same business | Authorized return creator. |
 | `return_reference` | `VARCHAR(60)` | No / none | Unique with `business_id` | Human-readable return reference. |
 | `return_date` | `DATETIME` | No / current timestamp | — | Return transaction time, UTC. |
-| `return_status` | `ENUM('POSTED','CANCELLED')` | No / `POSTED` | — | Only posted returns count against eligible quantity/value and net sales. |
+| `configuration_version_id` | `BIGINT UNSIGNED` | No / none | Composite FK → `business_return_configuration_versions(configuration_version_id,business_id)` | Configuration snapshot applicable when the return was created. |
+| `return_status` | `ENUM('PENDING_APPROVAL','POSTED','REJECTED','CANCELLED')` | No / no SQL default | — | Approved state set. Ordinary positive-value returns are explicitly POSTED; approval-required returns are explicitly PENDING_APPROVAL. REJECTED is permanent and terminal, consumes no quantity or money, and cannot be resubmitted or reversed. CANCELLED is a separate event. |
 | `reason` | `VARCHAR(500)` | No / none | — | Return reason. |
-| `return_total` | `DECIMAL(15,2)` | No / none | — | Stored return amount; must equal the sum of its return-item amounts. The current draft requires a positive total as a temporary fail-closed safeguard; any zero-total policy remains unresolved and unapproved. |
+| `return_total` | `DECIMAL(15,2)` | No / none | — | Stored return amount; must equal the sum of its return-item amounts. Approved D-02 permits zero totals while each return quantity remains positive. |
 | `created_at` | `DATETIME` | No / current timestamp | — | Return record creation time. |
 
 ## `sale_return_items` — proposed
@@ -211,7 +234,7 @@ This dictionary covers every column in the domain and authorization entities sho
 | `business_id` | `BIGINT UNSIGNED` | No / none | Composite FK → return and source sale item | Enforces tenant consistency. |
 | `quantity` | `DECIMAL(12,3)` | No / none | — | Partial returned quantity; must be positive and within remaining eligibility. |
 | `unit_refund_price` | `DECIMAL(25,12)` | Yes / `NULL` | — | Optional historical-derived refund price per unit; informational only. Never the current offering price. `line_return_amount` is authoritative. |
-| `line_return_amount` | `DECIMAL(15,2)` | No / none | — | Authoritative refund amount in minor units; current draft requires a positive amount as a temporary fail-closed safeguard. Zero-value return policy is unresolved. The application calculates the expected amount from the original discounted line's remaining POSTED quantity/refund pool; this column is never determined or validated by `unit_refund_price`. |
+| `line_return_amount` | `DECIMAL(15,2)` | No / none | — | Authoritative refund amount in minor units. Policy C permits zero amounts. The application calculates the expected amount from the original discounted line's remaining POSTED quantity/refund pool; this column is never determined or validated by `unit_refund_price`. |
 | `reason` | `VARCHAR(500)` | Yes / `NULL` | — | Optional item-specific reason overriding/clarifying the header reason. |
 | `created_at` | `DATETIME` | No / current timestamp | — | Return line creation time. |
 
@@ -222,8 +245,78 @@ This dictionary covers every column in the domain and authorization entities sho
 | `return_status_history_id` | `BIGINT UNSIGNED` | No / auto-increment | PK | Return status event identifier. |
 | `return_id` | `BIGINT UNSIGNED` | No / none | Composite FK → `sale_returns(return_id,business_id)` | Return whose status changed. |
 | `business_id` | `BIGINT UNSIGNED` | No / none | Composite FK to return and actor membership | Tenant-scoped status event. |
-| `previous_status` | `ENUM('POSTED','CANCELLED')` | Yes / `NULL` | — | Prior state; null for initial return creation. |
-| `new_status` | `ENUM('POSTED','CANCELLED')` | No / none | — | State after the event. |
+| `previous_status` | `ENUM('PENDING_APPROVAL','POSTED','REJECTED','CANCELLED')` | Yes / `NULL` | — | Prior state; null for initial return creation. |
+| `new_status` | `ENUM('PENDING_APPROVAL','POSTED','REJECTED','CANCELLED')` | No / none | — | State after the event. |
 | `changed_by_membership_id` | `BIGINT UNSIGNED` | No / none | Composite FK → `business_memberships(membership_id,business_id)` | Authorized membership changing or creating the return status. |
 | `change_reason` | `VARCHAR(500)` | Yes / `NULL` | — | Optional status-change explanation. |
 | `changed_at` | `DATETIME` | No / current timestamp | — | UTC status-change time. |
+
+## `business_return_configuration_versions` — proposed append-only history
+
+| Column | Type | Null / default | Key | Description and business purpose |
+|---|---|---|---|---|
+| `configuration_version_id` | `BIGINT UNSIGNED` | No / auto-increment | PK | Immutable configuration-version identifier. |
+| `business_id` | `BIGINT UNSIGNED` | No / none | Composite unique with configuration version | Tenant whose configuration is captured. |
+| `refund_threshold` | `DECIMAL(15,2)` | No / none | — | Refund-threshold value captured in this version. |
+| `allowed_return_period_days` | `SMALLINT UNSIGNED` | No / none | — | Allowed return-period value captured in this version. |
+| `changed_by_membership_id` | `BIGINT UNSIGNED` | No / none | Composite FK → membership in the same business | Business Owner membership that created this configuration version. |
+| `changed_at` | `DATETIME` | No / current timestamp | — | UTC configuration-change time. |
+
+## `sale_return_approvals` — proposed
+
+| Column | Type | Null / default | Key | Description and business purpose |
+|---|---|---|---|---|
+| `approval_id` | `BIGINT UNSIGNED` | No / auto-increment | PK | Approval-event identifier. |
+| `return_id` | `BIGINT UNSIGNED` | No / none | Composite FK → `sale_returns(return_id,business_id)` | Exceptional return under decision. |
+| `business_id` | `BIGINT UNSIGNED` | No / none | Composite FK to return and approver membership | Tenant-scoped approval fact. |
+| `status_history_id` | `BIGINT UNSIGNED` | No / none | Composite FK → `sale_return_status_history(status_history_id,return_id,business_id)` | Status-transition event caused by the approval decision. |
+| `approver_membership_id` | `BIGINT UNSIGNED` | No / none | Composite FK → membership in the same business | Membership making the approval decision. |
+| `approval_decision` | `ENUM('APPROVED','REJECTED')` | No / none | — | Append-only approval outcome. |
+| `approval_reason` | `VARCHAR(500)` | No / none | — | Required decision reason. |
+| `decided_at` | `DATETIME` | No / current timestamp | — | UTC decision time. |
+
+## `sale_correction_cases` — proposed D-05 structure
+
+The Project Owner approved Option A — Controlled Correction. The following
+structure is a proposal only; it does not approve correction types, payload
+semantics, status transitions, authorizations, or reporting treatment.
+
+| Column | Type | Null / default | Key | Description and business purpose |
+|---|---|---|---|---|
+| `correction_id` | `BIGINT UNSIGNED` | No / auto-increment | PK | Identifier for the correction request and, only if posted, its distinct correction event. |
+| `sale_id` | `BIGINT UNSIGNED` | No / none | Composite FK → `sales(sale_id,business_id)` | Original sale being corrected; the original row is retained. |
+| `business_id` | `BIGINT UNSIGNED` | No / none | Composite FK → original sale and requester membership | Tenant-scoped correction case. |
+| `correction_type` | `VARCHAR(50)` | No / none | — | Proposed correction category; final category set remains a Project Owner decision. |
+| `correction_status` | `VARCHAR(32)` | No / none | — | Current workflow state, synchronized with append-only status history by the application. Candidate state labels and transitions are not approved. |
+| `requested_by_membership_id` | `BIGINT UNSIGNED` | No / none | Composite FK → `business_memberships(membership_id,business_id)` | Requesting membership; authorization is application-enforced. |
+| `proposed_changes` | `JSON` | No / none | — | Immutable structured proposal containing target/field and before/proposed values. Exact payload schema and correctable fields remain unresolved; represent monetary/quantity values as canonical decimal strings if this JSON proposal is retained, never binary floating-point numbers. |
+| `correction_reason` | `VARCHAR(500)` | No / none | — | Required documented reason for the request. |
+| `supporting_evidence_reference` | `VARCHAR(500)` | Yes / `NULL` | — | Optional controlled reference to supporting evidence; storage, access, and retention rules remain unresolved. |
+| `requested_at` | `DATETIME` | No / current timestamp | — | UTC request time. |
+
+Proposed indexes: `(business_id, sale_id, correction_status, requested_at)` for
+sale/status review; `(business_id, requested_by_membership_id, requested_at)`
+for requester audit; and a unique key on `correction_id, sale_id, business_id`
+to support tenant-safe child references. A one-open-case-per-sale constraint and
+an idempotency key are not specified until conflict policy is approved.
+
+## `sale_correction_status_history` — proposed D-05 structure
+
+| Column | Type | Null / default | Key | Description and business purpose |
+|---|---|---|---|---|
+| `correction_status_history_id` | `BIGINT UNSIGNED` | No / auto-increment | PK | Append-only correction lifecycle event identifier. |
+| `correction_id` | `BIGINT UNSIGNED` | No / none | Composite FK → correction case | Case whose request, decision, or posting state changed. |
+| `sale_id` | `BIGINT UNSIGNED` | No / none | Composite FK with `correction_id,business_id` → correction case | Carries the original-sale key through its parent case, which references the original sale. |
+| `business_id` | `BIGINT UNSIGNED` | No / none | Composite FK → case and actor membership | Tenant scope for the audit event. |
+| `previous_status` | `VARCHAR(32)` | Yes / `NULL` | — | Prior workflow state; null for initial request event. |
+| `new_status` | `VARCHAR(32)` | No / none | — | State recorded by this event; allowed states/transitions are pending owner decision. |
+| `changed_by_membership_id` | `BIGINT UNSIGNED` | No / none | Composite FK → membership in same business | Actor requesting, deciding, or posting, subject to application authorization. |
+| `change_reason` | `VARCHAR(500)` | No / none | — | Required reason for each state transition, including decision/posting rationale. |
+| `changed_at` | `DATETIME` | No / current timestamp | — | UTC time of the recorded event. |
+
+Proposed index: `(business_id, correction_id, changed_at)` for chronological
+audit, plus an actor index `(business_id, changed_by_membership_id, changed_at)`.
+Composite foreign keys can enforce same-business relationships and restrictive
+history retention. They cannot enforce actor authority, state-transition validity,
+payload semantics, append-only behavior, or duplicate/conflict policy. Those
+remain application/deployment controls and require approval and testing.

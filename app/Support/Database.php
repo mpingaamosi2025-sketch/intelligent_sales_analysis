@@ -48,6 +48,7 @@ final class Database
             $config['password'],
             $options
         );
+        self::$connection->exec("SET time_zone = '+00:00'");
 
         return self::$connection;
     }

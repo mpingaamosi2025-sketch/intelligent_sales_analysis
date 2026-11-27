@@ -1,0 +1,36 @@
+=== SHOW INDEX Evidence ===
+=== users ===
+users|PRIMARY|1|user_id|0|BTREE users|email|1|email|0|BTREE
+=== businesses ===
+businesses|PRIMARY|1|business_id|0|BTREE
+=== business_memberships ===
+business_memberships|PRIMARY|1|membership_id|0|BTREE business_memberships|uq_user_business|1|user_id|0|BTREE business_memberships|uq_user_business|2|business_id|0|BTREE business_memberships|uq_membership_business|1|membership_id|0|BTREE business_memberships|uq_membership_business|2|business_id|0|BTREE business_memberships|fk_membership_role|1|role_id|1|BTREE business_memberships|idx_membership_business_status|1|business_id|1|BTREE business_memberships|idx_membership_business_status|2|membership_status|1|BTREE
+=== roles ===
+roles|PRIMARY|1|role_id|0|BTREE roles|role_code|1|role_code|0|BTREE
+=== permissions ===
+permissions|PRIMARY|1|permission_id|0|BTREE permissions|permission_code|1|permission_code|0|BTREE
+=== role_permissions ===
+role_permissions|PRIMARY|1|role_id|0|BTREE role_permissions|PRIMARY|2|permission_id|0|BTREE role_permissions|fk_role_permissions_permission|1|permission_id|1|BTREE
+=== membership_permissions ===
+membership_permissions|PRIMARY|1|membership_id|0|BTREE membership_permissions|PRIMARY|2|permission_id|0|BTREE membership_permissions|fk_membership_permissions_permission|1|permission_id|1|BTREE
+=== categories ===
+categories|PRIMARY|1|category_id|0|BTREE categories|uq_category_business|1|category_id|0|BTREE categories|uq_category_business|2|business_id|0|BTREE categories|uq_category_name_business|1|business_id|0|BTREE categories|uq_category_name_business|2|category_name|0|BTREE
+=== offerings ===
+offerings|PRIMARY|1|offering_id|0|BTREE offerings|uq_offering_business|1|offering_id|0|BTREE offerings|uq_offering_business|2|business_id|0|BTREE offerings|uq_offering_name_business|1|business_id|0|BTREE offerings|uq_offering_name_business|2|offering_type|0|BTREE offerings|uq_offering_name_business|3|offering_name|0|BTREE offerings|fk_offering_category|1|category_id|1|BTREE offerings|fk_offering_category|2|business_id|1|BTREE offerings|idx_offering_business_type|1|business_id|1|BTREE offerings|idx_offering_business_type|2|offering_type|1|BTREE offerings|idx_offering_business_status|1|business_id|1|BTREE offerings|idx_offering_business_status|2|offering_status|1|BTREE
+=== customers ===
+customers|PRIMARY|1|customer_id|0|BTREE customers|uq_customer_business|1|customer_id|0|BTREE customers|uq_customer_business|2|business_id|0|BTREE customers|idx_customer_business_name|1|business_id|1|BTREE customers|idx_customer_business_name|2|customer_name|1|BTREE customers|idx_customer_business_phone|1|business_id|1|BTREE customers|idx_customer_business_phone|2|phone_number|1|BTREE
+=== sales ===
+sales|PRIMARY|1|sale_id|0|BTREE sales|uq_sale_business|1|sale_id|0|BTREE sales|uq_sale_business|2|business_id|0|BTREE sales|uq_sale_reference_business|1|business_id|0|BTREE sales|uq_sale_reference_business|2|sale_reference|0|BTREE sales|fk_sale_customer|1|customer_id|1|BTREE sales|fk_sale_customer|2|business_id|1|BTREE sales|idx_sales_business_status_date|1|business_id|1|BTREE sales|idx_sales_business_status_date|2|sale_status|1|BTREE sales|idx_sales_business_status_date|3|sale_date|1|BTREE sales|idx_sales_customer|1|business_id|1|BTREE sales|idx_sales_customer|2|customer_id|1|BTREE sales|idx_sales_creator_membership|1|created_by_membership_id|1|BTREE sales|idx_sales_creator_membership|2|business_id|1|BTREE
+=== sale_items ===
+sale_items|PRIMARY|1|sale_item_id|0|BTREE sale_items|uq_sale_item_sale_business|1|sale_item_id|0|BTREE sale_items|uq_sale_item_sale_business|2|sale_id|0|BTREE sale_items|uq_sale_item_sale_business|3|business_id|0|BTREE sale_items|fk_sale_item_offering|1|offering_id|1|BTREE sale_items|fk_sale_item_offering|2|business_id|1|BTREE sale_items|idx_sale_items_business_offering|1|business_id|1|BTREE sale_items|idx_sale_items_business_offering|2|offering_id|1|BTREE sale_items|idx_sale_items_sale|1|sale_id|1|BTREE sale_items|idx_sale_items_sale|2|business_id|1|BTREE
+=== audit_logs ===
+audit_logs|PRIMARY|1|audit_id|0|BTREE audit_logs|idx_audit_business_date|1|business_id|1|BTREE audit_logs|idx_audit_business_date|2|created_at|1|BTREE audit_logs|idx_audit_actor_date|1|actor_user_id|1|BTREE audit_logs|idx_audit_actor_date|2|created_at|1|BTREE audit_logs|idx_audit_entity|1|entity_type|1|BTREE audit_logs|idx_audit_entity|2|entity_id|1|BTREE
+=== forecasts ===
+forecasts|PRIMARY|1|forecast_id|0|BTREE forecasts|uq_forecast_business|1|forecast_id|0|BTREE forecasts|uq_forecast_business|2|business_id|0|BTREE forecasts|fk_forecast_offering|1|offering_id|1|BTREE forecasts|fk_forecast_offering|2|business_id|1|BTREE forecasts|idx_forecasts_business_generated|1|business_id|1|BTREE forecasts|idx_forecasts_business_generated|2|generated_at|1|BTREE forecasts|idx_forecasts_generator_membership|1|generated_by_membership_id|1|BTREE forecasts|idx_forecasts_generator_membership|2|business_id|1|BTREE
+=== forecast_points ===
+forecast_points|PRIMARY|1|forecast_point_id|0|BTREE forecast_points|uq_forecast_period|1|forecast_id|0|BTREE forecast_points|uq_forecast_period|2|period_start|0|BTREE forecast_points|uq_forecast_period|3|period_end|0|BTREE forecast_points|fk_forecast_point_forecast|1|forecast_id|1|BTREE forecast_points|fk_forecast_point_forecast|2|business_id|1|BTREE forecast_points|idx_forecast_points_business_period|1|business_id|1|BTREE forecast_points|idx_forecast_points_business_period|2|period_start|1|BTREE
+=== recommendations ===
+recommendations|PRIMARY|1|recommendation_id|0|BTREE recommendations|idx_recommendations_business_status|1|business_id|1|BTREE recommendations|idx_recommendations_business_status|2|recommendation_status|1|BTREE recommendations|idx_recommendations_business_priority|1|business_id|1|BTREE recommendations|idx_recommendations_business_priority|2|priority|1|BTREE recommendations|idx_recommendations_reviewer_membership|1|reviewed_by_membership_id|1|BTREE recommendations|idx_recommendations_reviewer_membership|2|business_id|1|BTREE
+=== platform_admin_assignments ===
+platform_admin_assignments|PRIMARY|1|assignment_id|0|BTREE platform_admin_assignments|uq_platform_admin_active_user|1|active_user_id|0|BTREE platform_admin_assignments|fk_platform_admin_assigned_by|1|assigned_by|1|BTREE platform_admin_assignments|idx_platform_admin_user|1|user_id|1|BTREE
+

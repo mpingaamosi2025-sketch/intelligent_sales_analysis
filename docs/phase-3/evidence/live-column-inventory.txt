@@ -1,0 +1,139 @@
+audit_logs|audit_id|bigint unsigned|NO||auto_increment
+audit_logs|business_id|bigint unsigned|YES||
+audit_logs|actor_user_id|bigint unsigned|YES||
+audit_logs|action_code|varchar(100)|NO||
+audit_logs|entity_type|varchar(100)|YES||
+audit_logs|entity_id|bigint unsigned|YES||
+audit_logs|old_values|json|YES||
+audit_logs|new_values|json|YES||
+audit_logs|ip_address|varchar(45)|YES||
+audit_logs|user_agent|varchar(500)|YES||
+audit_logs|created_at|datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED
+business_memberships|membership_id|bigint unsigned|NO||auto_increment
+business_memberships|user_id|bigint unsigned|NO||
+business_memberships|business_id|bigint unsigned|NO||
+business_memberships|role_id|bigint unsigned|NO||
+business_memberships|membership_status|enum('ACTIVE','SUSPENDED','REVOKED')|NO|ACTIVE|
+business_memberships|joined_at|datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED
+businesses|business_id|bigint unsigned|NO||auto_increment
+businesses|business_name|varchar(180)|NO||
+businesses|business_type|enum('PRODUCT_ONLY','SERVICE_ONLY','MIXED')|NO||
+businesses|currency_code|char(3)|NO|TZS|
+businesses|timezone|varchar(64)|NO|Africa/Dar_es_Salaam|
+businesses|contact_information|varchar(255)|YES||
+businesses|created_at|datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED
+businesses|updated_at|datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED on update CURRENT_TIMESTAMP
+categories|category_id|bigint unsigned|NO||auto_increment
+categories|business_id|bigint unsigned|NO||
+categories|category_name|varchar(120)|NO||
+categories|description|varchar(255)|YES||
+categories|category_status|enum('ACTIVE','INACTIVE')|NO|ACTIVE|
+categories|created_at|datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED
+customers|customer_id|bigint unsigned|NO||auto_increment
+customers|business_id|bigint unsigned|NO||
+customers|customer_name|varchar(150)|NO||
+customers|phone_number|varchar(30)|YES||
+customers|email|varchar(190)|YES||
+customers|notes|text|YES||
+customers|customer_status|enum('ACTIVE','INACTIVE')|NO|ACTIVE|
+customers|created_at|datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED
+customers|updated_at|datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED on update CURRENT_TIMESTAMP
+forecast_points|forecast_point_id|bigint unsigned|NO||auto_increment
+forecast_points|forecast_id|bigint unsigned|NO||
+forecast_points|business_id|bigint unsigned|NO||
+forecast_points|period_start|date|NO||
+forecast_points|period_end|date|NO||
+forecast_points|predicted_value|decimal(18,3)|NO||
+forecast_points|lower_bound|decimal(18,3)|YES||
+forecast_points|upper_bound|decimal(18,3)|YES||
+forecast_points|actual_value|decimal(18,3)|YES||
+forecast_points|absolute_error|decimal(18,3)|YES||
+forecast_points|percentage_error|decimal(10,4)|YES||
+forecast_points|created_at|datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED
+forecasts|forecast_id|bigint unsigned|NO||auto_increment
+forecasts|business_id|bigint unsigned|NO||
+forecasts|offering_id|bigint unsigned|YES||
+forecasts|generated_by_membership_id|bigint unsigned|YES||
+forecasts|forecast_metric|enum('REVENUE','QUANTITY_SOLD','TRANSACTION_COUNT')|NO||
+forecasts|forecast_method|enum('MOVING_AVERAGE','LINEAR_TREND')|NO||
+forecasts|forecast_granularity|enum('DAILY','WEEKLY','MONTHLY')|NO|MONTHLY|
+forecasts|historical_start_date|date|NO||
+forecasts|historical_end_date|date|NO||
+forecasts|forecast_start_date|date|NO||
+forecasts|forecast_end_date|date|NO||
+forecasts|generated_at|datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED
+membership_permissions|membership_id|bigint unsigned|NO||
+membership_permissions|permission_id|bigint unsigned|NO||
+membership_permissions|permission_effect|enum('ALLOW','DENY')|NO||
+offerings|offering_id|bigint unsigned|NO||auto_increment
+offerings|business_id|bigint unsigned|NO||
+offerings|category_id|bigint unsigned|YES||
+offerings|offering_type|enum('PRODUCT','SERVICE')|NO||
+offerings|offering_name|varchar(180)|NO||
+offerings|description|text|YES||
+offerings|default_unit_price|decimal(15,2)|NO||
+offerings|unit_cost|decimal(15,2)|YES||
+offerings|offering_status|enum('ACTIVE','INACTIVE')|NO|ACTIVE|
+offerings|created_at|datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED
+offerings|updated_at|datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED on update CURRENT_TIMESTAMP
+permissions|permission_id|bigint unsigned|NO||auto_increment
+permissions|permission_code|varchar(100)|NO||
+permissions|description|varchar(255)|YES||
+platform_admin_assignments|assignment_id|bigint unsigned|NO||auto_increment
+platform_admin_assignments|user_id|bigint unsigned|NO||
+platform_admin_assignments|assigned_by|bigint unsigned|YES||
+platform_admin_assignments|assignment_status|enum('ACTIVE','SUSPENDED','REVOKED')|NO|ACTIVE|
+platform_admin_assignments|assigned_at|datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED
+platform_admin_assignments|active_user_id|bigint unsigned|YES||STORED GENERATED
+recommendations|recommendation_id|bigint unsigned|NO||auto_increment
+recommendations|business_id|bigint unsigned|NO||
+recommendations|reviewed_by_membership_id|bigint unsigned|YES||
+recommendations|recommendation_type|enum('SALES_GROWTH','LOW_PERFORMANCE','TREND_ALERT','SEASONAL_OPPORTUNITY','CUSTOMER_INSIGHT','PROFITABILITY')|NO||
+recommendations|priority|enum('LOW','MEDIUM','HIGH')|NO|MEDIUM|
+recommendations|title|varchar(180)|NO||
+recommendations|description|text|NO||
+recommendations|supporting_evidence|json|NO||
+recommendations|suggested_action|text|NO||
+recommendations|recommendation_status|enum('NEW','VIEWED','DISMISSED','IMPLEMENTED')|NO|NEW|
+recommendations|generated_at|datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED
+recommendations|reviewed_at|datetime|YES||
+role_permissions|role_id|bigint unsigned|NO||
+role_permissions|permission_id|bigint unsigned|NO||
+roles|role_id|bigint unsigned|NO||auto_increment
+roles|role_code|varchar(50)|NO||
+roles|role_name|varchar(100)|NO||
+roles|description|varchar(255)|YES||
+sale_items|sale_item_id|bigint unsigned|NO||auto_increment
+sale_items|sale_id|bigint unsigned|NO||
+sale_items|business_id|bigint unsigned|NO||
+sale_items|offering_id|bigint unsigned|NO||
+sale_items|offering_name_snapshot|varchar(180)|NO||
+sale_items|offering_type_snapshot|enum('PRODUCT','SERVICE')|NO||
+sale_items|quantity|decimal(12,3)|NO||
+sale_items|unit_price|decimal(15,2)|NO||
+sale_items|unit_cost|decimal(15,2)|YES||
+sale_items|line_subtotal|decimal(15,2)|NO||
+sale_items|allocated_discount|decimal(15,2)|NO|0.00|
+sale_items|line_total|decimal(15,2)|NO||
+sale_items|created_at|datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED
+sales|sale_id|bigint unsigned|NO||auto_increment
+sales|business_id|bigint unsigned|NO||
+sales|customer_id|bigint unsigned|YES||
+sales|created_by_membership_id|bigint unsigned|NO||
+sales|sale_reference|varchar(60)|NO||
+sales|sale_date|datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED
+sales|currency_code|char(3)|NO||
+sales|subtotal|decimal(15,2)|NO||
+sales|discount_amount|decimal(15,2)|NO|0.00|
+sales|total_payable|decimal(15,2)|NO||
+sales|sale_status|enum('ACTIVE','CANCELLED')|NO|ACTIVE|
+sales|notes|text|YES||
+sales|created_at|datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED
+sales|updated_at|datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED on update CURRENT_TIMESTAMP
+users|user_id|bigint unsigned|NO||auto_increment
+users|full_name|varchar(150)|NO||
+users|email|varchar(190)|NO||
+users|password_hash|varchar(255)|NO||
+users|account_status|enum('ACTIVE','SUSPENDED','DISABLED')|NO|ACTIVE|
+users|created_at|datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED
+users|updated_at|datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED on update CURRENT_TIMESTAMP

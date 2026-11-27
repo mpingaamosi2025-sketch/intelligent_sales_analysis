@@ -89,6 +89,26 @@ SQL cannot enforce owner role/activity, original-sale active status, or cross-ro
 
 The checked-in baseline `sale_items` definition stores offering name/type snapshots, unit price, nullable unit cost, quantity, allocated discount, and line amounts. The proposed design does not change or recalculate these values. Catalog changes must not alter historical sales. However, the previously reported live table-level `UPDATE` privilege on `sale_items` means this immutability is not currently enforced by the known grant set; existing broad UPDATE must be reconciled before relying on database privilege enforcement. `unit_cost IS NULL` means margin is unknown and cannot be backfilled from current catalog data.
 
+### D-04 approved proportional largest-remainder discount allocation
+
+The Project Owner's approval of proportional allocation using integer TZS cents and
+original `line_subtotal` weights remains recorded. For eligible items,
+`S = SUM(L_i) > 0` and the mathematical share is `D × L_i / S`. The Project Owner
+approved largest-remainder rounding: compute `q_i = floor(D × L_i / S)` and
+`r_i = (D × L_i) mod S`, then add one cent to the `K = D - SUM(q_i)` items with
+largest remainders, breaking ties by ascending `sale_item_id`. This guarantees bounds
+and exact reconciliation for `0 <= D <= S`. It supersedes the independent-half-up/
+final-item-only residual procedure, which yielded `[1,1,1,-1]` for four 1-cent lines
+and a 2-cent discount. The schema already
+stores `sales.discount_amount`, `sale_items.line_subtotal`,
+`sale_items.allocated_discount`, and `sale_items.line_total`; no additive D-04
+financial column is needed. Baseline row CHECK constraints enforce the sale discount
+bound, item allocation bounds, and item line equation, but not proportional arithmetic
+or header/item aggregate sums. Those remain application-enforced and must be checked
+transactionally; application implementation and tests remain pending. A partial return uses the original recorded discounted
+`sale_items.line_total` snapshot; it must not recalculate the discount from current
+prices, costs, or catalog data.
+
 ## Return integrity
 
 Partial and repeated returns are supported because a source sale item can appear in different return records, while an item may appear at most once in one return.
@@ -115,17 +135,87 @@ For each original sale item:
 - `unit_refund_price` is optional descriptive metadata, may be `NULL`, and never validates or replaces `line_return_amount`.
 - Cancelled return rows are excluded from both eligibility aggregates.
 
-Currency scale remains unresolved. Monetary fields are `DECIMAL(15,2)`, which represents only a two-fractional-digit currency set. The business must approve supported currency codes/precision or change schema before use. Convert database decimal strings to integer minor units with exact string operations at the approved scale; reject excess scale and never use binary floating point. GMP, exact BCMath integer strings, or a proven overflow-safe bounded algorithm is required, together with explicit maxima and boundary tests. No arbitrary-precision implementation or test is claimed.
+D-01 is approved. TZS is the only supported currency for the first release. Monetary fields remain `DECIMAL(15,2)`. The application must reject unsupported currencies and values with more than two decimal places, and must not silently round or convert. Convert TZS database decimal strings to integer minor units with exact string operations. GMP, exact BCMath integer strings, or a proven overflow-safe bounded algorithm is required, together with explicit maxima and boundary tests. No arbitrary-precision implementation or test is claimed.
 
-Zero-value policy and return-approval requirements are unapproved. The previous `>= 0` checks allowed zero returns but did not encode or audit approval. The revised draft uses `> 0` checks as a temporary fail-closed safeguard; this is not approval of Policy A and can strand quantity. The existing status model (`POSTED`, `CANCELLED`) does not distinguish creation, approval, posting, and cancellation. If approval is required for zero-value returns or all returns, the schema/workflow must record decision, approver membership, UTC time, and reason; a separate approval stage requires a pending state and audit record. No role, self-approval rule, or workflow is assumed.
+D-02 and D-03 are approved. Policy C permits zero-value and zero-total returns with strictly positive quantities. Ordinary positive-value returns may be posted by authorized staff. The approval workflow requires a pending state and append-only approval audit record for zero-value returns, threshold-exceeding returns, out-of-period returns, unusual corrections or adjustments, and previously cancelled or otherwise exceptional transactions.
 
-Cancelled returns consume neither quantity nor value. If a future approved policy permits zero-value POSTED returns, they may contribute to quantity reporting but not monetary return value; reporting changes must be documented with that policy.
+D-03 configuration and status safety corrections:
+- Configuration values are append-only versions; every return stores the exact version used at creation.
+- Configuration history may not be updated or deleted by runtime application privileges.
+- `sale_returns.return_status` has no SQL default. Application creation logic must explicitly set `POSTED` or `PENDING_APPROVAL`.
+- `sale_return_approvals` may contain at most one record per return in the proposed DDL; this prevents duplicate/conflicting decisions. Rejected returns are permanently terminal and cannot be resubmitted or reversed.
+- Approval records link to the exact status-history row and record approver, decision, reason, and UTC time.
+- Rejection and cancellation remain distinct events. `REJECTED` is approved and terminal; `CANCELLED` is a separate event for an applicable posted or otherwise active return.
+
+The Business Owner may approve. A Manager may approve only with the explicitly effective approval permission. Sales Staff cannot approve. The creator and approver must differ. The Business Owner controls the refund-threshold and allowed-return-period configuration; Managers may view it but cannot change it; Sales Staff cannot manage or change it.
+
+Approval of an exceptional category does not authorize a return against a cancelled sale.
+
+Cancelled returns consume neither quantity nor value. Approved zero-value POSTED returns may contribute returned quantity reporting but no monetary return value.
 
 `sale_return_status_history` is intended to be append-only under application policy and runtime privileges; its DDL does not enforce this by itself. Return status updates and history insertion must use the same transaction.
 
 ## Sale cancellation
 
-Ordinary cancellation is denied when a POSTED return exists. Exceptional cancellation after a POSTED return is unsupported and denied by default until separately approved and designed. No sale, return, item, or history row may be deleted or silently rewritten. Any later exception must use linked append-only correction facts, named actor, UTC timestamp, reason, and approved report treatment.
+Ordinary cancellation is denied when a POSTED return exists. D-05 approves Option A —
+Controlled Correction as the policy direction, not an exception to ordinary
+cancellation or authorization to post any specific correction. Preserve every
+sale, sale item, return, and existing history row. Until all D-05 decisions are
+approved and the workflow is implemented, correction execution is denied.
+
+### D-05 proposed correction authorization and audit controls
+
+The proposed `sale_correction_cases` and `sale_correction_status_history` are
+design-only additions. Each case must link to the original sale and business;
+requester and every decision/posting actor must be an active membership in that
+business. Final authorization must verify the active user, business, membership,
+current owner or manager authority as applicable, effective permission, and
+explicit `DENY` precedence. Neither a database role nor an FK alone authorizes an
+actor. A required reason is captured at request and for each approval, rejection,
+or posting transition. Preserve the exact proposal, approver/decision, actor,
+timestamps, and evidence reference needed to reconstruct the event.
+
+Permission names such as `SALE_CORRECTION_REQUEST`,
+`SALE_CORRECTION_APPROVE`, and `SALE_CORRECTION_POST` are candidates only; no
+role assignment or permission is approved. The Project Owner has not decided who
+may request, approve, or post; whether an OWNER-only gate or explicitly-permitted
+MANAGER applies; whether requester/approver/poster may be the same person; or
+whether a separate authority or dual control is required. The return-specific
+D-03 creator/approver separation rule and terminal return `REJECTED` policy do
+not automatically establish correction workflow rules.
+
+Proposed authorization model for owner review: permit requests only from an
+active same-business membership with effective request permission; authorize the
+current owner, or a manager with explicit effective approval permission, to
+approve/reject; require fresh explicit posting permission for execution.
+Confirm ownership through `business_ownerships` and use the existing
+deny-first user/business/membership/permission checks at each stage. Recommend
+that a requester cannot approve their own request. Whether the poster must also
+differ from requester or approver remains open. These are recommendations only;
+no role or permission grants are approved.
+
+The proposed case/status-history foreign keys and indexes can support
+same-business references and audit retrieval. SQL cannot ensure actor authority,
+valid transitions, append-only updates, immutable payloads, required meaningful
+reasons, payload-to-sale consistency, or duplicate/conflicting-request prevention.
+Those are application/deployment controls, not guaranteed by DDL. Do not rely on
+the proposed index as a business-level concurrency safeguard. The conflict policy
+and serialization protocol require approval and testing.
+
+Proposed duplicate/conflict safeguard: serialize case creation and posting on the
+original sale row, then check in-flight cases and their target fields under that
+lock; use a business-scoped idempotency key if approved for retry deduplication.
+An unresolved overlap is rejected fail-closed. A database index is for lookup,
+not proof that semantic conflicts are prevented. Allowing multiple non-overlapping
+open cases, resolving overlapping cases, and superseding requests remain owner
+decisions; the locking/check protocol remains application-enforced.
+
+Posting an approved correction must be atomic with its status-history event and
+must preserve the source sale and return facts. Approval is not posting. Existing
+sale and return status-history tables remain independent; a correction event
+must not be represented as a sale-status or return-status transition. No
+correction execution, permission, privilege, migration, or code change is
+authorized by this proposed design.
 
 The corrected protocol uses compatible shared locks for authorization state and exclusive locks for records that are mutated or serialize a sale's eligibility pool:
 
@@ -192,7 +282,7 @@ Money uses `DECIMAL(15,2)` and quantities use `DECIMAL(12,3)`. Binary floating p
 
 All application database connections must use UTC sessions. UTC is used for storage and input serialization. Business timezone conversion is reserved for display and reporting period boundaries.
 
-Supported currency codes and minor-unit precision are unresolved. `DECIMAL(15,2)` supports only a two-fractional-digit currency set; the existing three-character currency check does not establish that set. Integer minor units and integer thousandths do not by themselves guarantee arithmetic safety. PHP signed 64-bit integer multiplication is not acceptable for unrestricted `DECIMAL(15,2)` and `DECIMAL(12,3)` values. Implementation must use verified GMP arbitrary precision, BCMath with exact integer-string arithmetic, or a mathematically proven overflow-safe bounded algorithm with explicit maximum-value checks.
+D-01 is approved: TZS is the only supported first-release currency. `DECIMAL(15,2)` supports that two-fractional-digit currency. Unsupported currency codes and excess scale must be rejected. Integer minor units and integer thousandths do not by themselves guarantee arithmetic safety. PHP signed 64-bit integer multiplication is not acceptable for unrestricted `DECIMAL(15,2)` and `DECIMAL(12,3)` values. Implementation must use verified GMP arbitrary precision, BCMath with exact integer-string arithmetic, or a mathematically proven overflow-safe bounded algorithm with explicit maximum-value checks.
 
 Half-up rounding and exact halfway cases must be executable-tested. Required
 test boundaries include ordinary allocations, exact `.5` cases, maximum permitted
@@ -246,6 +336,10 @@ No `GRANT` or `REVOKE` statement is included or executed. "Current reported" bel
 | `sale_returns` | New proposed object; earlier output did not report a direct grant | `SELECT(all), INSERT`; `UPDATE(return_status)` only for approved cancellation | Insert: `original_sale_id, business_id, created_by_membership_id, return_reference, return_date, return_status, reason, return_total, created_at`; no updates to identity/financial fields | Approval/status workflow and effective access pending. |
 | `sale_return_items` | New proposed object; earlier output did not report a direct grant | `SELECT(all), INSERT` only | Insert: `return_id, original_sale_id, sale_item_id, business_id, quantity, unit_refund_price, line_return_amount, reason, created_at`; no UPDATE/DELETE | Append-only/immutability not enforced until effective grants and application policy verified. |
 | `sale_return_status_history` | New proposed object; earlier output did not report a direct grant | `SELECT(all), INSERT` only | Insert: `return_id, business_id, previous_status, new_status, changed_by_membership_id, change_reason, changed_at`; no UPDATE/DELETE | Append-only not enforced until effective grants and application policy verified. |
+| `business_return_configuration_versions` | New proposed object; no direct grant | `SELECT(all)` for authorized Owner/Manager viewers; append-only `INSERT` only for an approved Business Owner control identity; no UPDATE/DELETE | Sales Staff cannot view configuration-management state; runtime and admin identities remain unapproved | Configuration ownership, historical immutability, and effective grants require implementation and approval. |
+| `sale_return_approvals` | New proposed object; no direct grant | `SELECT(all), INSERT` only | Append-only decision, approver membership, UTC time, and reason; no UPDATE/DELETE | Approver permission, creator/approver separation, and effective grants require implementation and approval. |
+| `sale_correction_cases` | New proposed object; no grant evidence | `SELECT, INSERT`; narrowly controlled status update only if the final workflow requires a current-state projection | Insert immutable original-sale link, requester, reason, proposal, and evidence reference; updates to submitted proposal are prohibited | Object, permission model, any status-write mechanism, effective grants, and append-only protection are proposed only; no grant change authorized. |
+| `sale_correction_status_history` | New proposed object; no grant evidence | `SELECT, INSERT` only | Append-only request/decision/posting audit with same-business actor, reason, and UTC time | Append-only protection and actor authorization require application/deployment controls and separate approval. |
 
 `sale_id`, `sale_item_id`, `return_id`, `return_item_id`, `ownership_history_id`, `status_history_id`, and `return_status_history_id` are auto-generated primary keys in their respective existing/proposed tables and are not application insert/update targets. `updated_at` appears in the proposed update lists for `businesses` and `offerings`, where it exists in the checked-in baseline; no unverified `updated_at` column is assumed for other tables. No runtime account should have DELETE, TRUNCATE, or DDL privileges. Existing table-level UPDATE grants on `sales` and `sale_items` must be removed/replaced before column-limited recommendations can be effective; column grants do not narrow an existing table-level grant. No privilege change has been applied.
 
@@ -258,7 +352,7 @@ A separate migration identity may receive only the approved DDL capabilities nee
 - Business-scoped composite foreign keys are represented for ownership, sale, sale-item, return, and history relationships.
 - `RESTRICT` deletion and update actions preserve historical records.
 - Ownership and status-history table structures are represented; DDL alone does not make them append-only.
-- Return and return-item row checks require positive quantities/monetary values in this draft as a temporary fail-closed safeguard while zero-value policy remains unresolved.
+- D-02 permits nonnegative return monetary values while return quantities remain strictly positive. D-03 requires pending approval and append-only approval audit evidence for exceptional returns.
 - The proposed DDL contains no DROP, DELETE, TRUNCATE, or GRANT statements.
 
 These safeguards are structural only. They have not been execution-tested in a disposable copy.
@@ -268,9 +362,9 @@ These safeguards are structural only. They have not been execution-tested in a d
 - Active user, business, membership, required-role, permission, and explicit-DENY revalidation.
 - Remaining-quantity and remaining-minor-unit return aggregation.
 - Overflow-safe GMP, BCMath, or proven bounded arithmetic.
-- Half-up rounding and zero-value/approval workflow after business decision.
-- Currency whitelist and minor-unit precision policy; existing DECIMAL(15,2) only supports two-decimal currencies.
-- Approved proportional largest-remainder sale discount allocation and deterministic input ordinal tie-break.
+- Half-up rounding and the approved D-02/D-03 zero-value and approval workflow.
+- D-01 implementation of TZS-only validation and two-decimal exact arithmetic.
+- D-04 proportional largest-remainder sale discount allocation and exact reconciliation.
 - Atomic initial status-history insertion.
 - Header/item reconciliation and append-only status transitions.
 - Membership and ownership state revalidation during financial transactions.
@@ -295,13 +389,13 @@ These safeguards are structural only. They have not been execution-tested in a d
 - Proposed table and column privileges remain recommendations only; current effective privileges are unverified.
 - `sale_items`, return-item snapshots, and all history tables require runtime non-update/non-delete enforcement; earlier reported table-level `UPDATE` on `sale_items` must be reconciled.
 - Return status and current ownership updates require narrowly limited UPDATE privileges; earlier reported table-level `UPDATE` on `sales` must be reconciled.
+- D-05 correction case/history privileges and authorization remain proposed only; determine whether a case status projection needs any update permission without granting mutation rights to the immutable proposal or audit history.
 - Absence of a direct table grant in reported output does not establish table absence or lack of effective global/schema/role access.
 
 ### Deployment controls awaiting approval
 
-- Human decision on zero-value returns, approval requirements, approver/self-approval, pending state, and audit fields.
-- Supported currency set and minor-unit precision.
-- Sale-level discount allocation rule and input ordering.
+- D-01 through D-04 business decisions and D-04 largest-remainder rounding are approved; D-04 application implementation and reconciliation tests remain pending technical evidence.
+- D-05 Option A policy direction is approved. Correction scope, lifecycle transitions, authorization/separation of duties, financial and return-eligibility effects, reporting, conflict policy, and evidence retention remain separate pending decisions; the proposal is not implementation-ready.
 - Treatment of NULL historical cost and return-adjusted gross margin.
 - Disposable-copy DDL execution.
 - Migration rollback and effective privilege verification.

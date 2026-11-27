@@ -1,0 +1,79 @@
+audit_logs|fk_audit_business|FOREIGN KEY
+audit_logs|fk_audit_user|FOREIGN KEY
+audit_logs|PRIMARY|PRIMARY KEY
+business_memberships|fk_membership_business|FOREIGN KEY
+business_memberships|fk_membership_role|FOREIGN KEY
+business_memberships|fk_membership_user|FOREIGN KEY
+business_memberships|PRIMARY|PRIMARY KEY
+business_memberships|uq_membership_business|UNIQUE
+business_memberships|uq_user_business|UNIQUE
+businesses|chk_business_currency|CHECK
+businesses|PRIMARY|PRIMARY KEY
+categories|fk_category_business|FOREIGN KEY
+categories|PRIMARY|PRIMARY KEY
+categories|uq_category_business|UNIQUE
+categories|uq_category_name_business|UNIQUE
+customers|fk_customer_business|FOREIGN KEY
+customers|PRIMARY|PRIMARY KEY
+customers|uq_customer_business|UNIQUE
+forecast_points|chk_forecast_actual|CHECK
+forecast_points|chk_forecast_bounds|CHECK
+forecast_points|chk_forecast_error|CHECK
+forecast_points|chk_forecast_point_period|CHECK
+forecast_points|chk_forecast_prediction|CHECK
+forecast_points|fk_forecast_point_forecast|FOREIGN KEY
+forecast_points|PRIMARY|PRIMARY KEY
+forecast_points|uq_forecast_period|UNIQUE
+forecasts|chk_forecast_after_history|CHECK
+forecasts|chk_forecast_history|CHECK
+forecasts|chk_forecast_period|CHECK
+forecasts|fk_forecast_business|FOREIGN KEY
+forecasts|fk_forecast_generator_membership|FOREIGN KEY
+forecasts|fk_forecast_offering|FOREIGN KEY
+forecasts|PRIMARY|PRIMARY KEY
+forecasts|uq_forecast_business|UNIQUE
+membership_permissions|fk_membership_permissions_membership|FOREIGN KEY
+membership_permissions|fk_membership_permissions_permission|FOREIGN KEY
+membership_permissions|PRIMARY|PRIMARY KEY
+offerings|chk_offering_cost|CHECK
+offerings|chk_offering_price|CHECK
+offerings|fk_offering_business|FOREIGN KEY
+offerings|fk_offering_category|FOREIGN KEY
+offerings|PRIMARY|PRIMARY KEY
+offerings|uq_offering_business|UNIQUE
+offerings|uq_offering_name_business|UNIQUE
+permissions|PRIMARY|PRIMARY KEY
+permissions|permission_code|UNIQUE
+platform_admin_assignments|fk_platform_admin_assigned_by|FOREIGN KEY
+platform_admin_assignments|fk_platform_admin_user|FOREIGN KEY
+platform_admin_assignments|PRIMARY|PRIMARY KEY
+platform_admin_assignments|uq_platform_admin_active_user|UNIQUE
+recommendations|fk_recommendation_business|FOREIGN KEY
+recommendations|fk_recommendation_reviewer_membership|FOREIGN KEY
+recommendations|PRIMARY|PRIMARY KEY
+role_permissions|fk_role_permissions_permission|FOREIGN KEY
+role_permissions|fk_role_permissions_role|FOREIGN KEY
+role_permissions|PRIMARY|PRIMARY KEY
+roles|PRIMARY|PRIMARY KEY
+roles|role_code|UNIQUE
+sale_items|chk_sale_item_cost|CHECK
+sale_items|chk_sale_item_discount|CHECK
+sale_items|chk_sale_item_price|CHECK
+sale_items|chk_sale_item_quantity|CHECK
+sale_items|chk_sale_item_subtotal|CHECK
+sale_items|chk_sale_item_total|CHECK
+sale_items|fk_sale_item_offering|FOREIGN KEY
+sale_items|fk_sale_item_sale|FOREIGN KEY
+sale_items|PRIMARY|PRIMARY KEY
+sale_items|uq_sale_item_sale_business|UNIQUE
+sales|chk_sale_discount|CHECK
+sales|chk_sale_subtotal|CHECK
+sales|chk_sale_total|CHECK
+sales|fk_sale_business|FOREIGN KEY
+sales|fk_sale_creator_membership|FOREIGN KEY
+sales|fk_sale_customer|FOREIGN KEY
+sales|PRIMARY|PRIMARY KEY
+sales|uq_sale_business|UNIQUE
+sales|uq_sale_reference_business|UNIQUE
+users|PRIMARY|PRIMARY KEY
+users|email|UNIQUE
